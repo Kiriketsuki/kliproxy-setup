@@ -31,6 +31,7 @@ The idea comes from this guide:
 | Login script | Adds accounts with no SSH tunnel. It stays open for several accounts. |
 | Backup script | Writes one encrypted archive of the hub state to the client. |
 | Shell function | Selects the pool from the current directory. |
+| `kliproxy` command | Runs each script from any directory: `kliproxy status`, `kliproxy login`. |
 
 ## Requirements
 
@@ -50,8 +51,11 @@ The idea comes from this guide:
 4. Run `./verify.sh`. The model count must be above zero for each pool.
 5. Add `source /path/to/kliproxy-setup/client/claude-hub.zsh` to `~/.zshrc`, with the
    settings that the file describes.
-6. On each other client, set `hub.env` and run `./client-setup.sh`.
-7. Limit the hub ports on your tailnet. See `docs/tailnet-policy.example.hujson`.
+6. Optional: add `source /path/to/kliproxy-setup/client/kliproxy.zsh` to `~/.zshrc`. You
+   can then run each script from any directory, for example `kliproxy status`. Run
+   `kliproxy help` for the list.
+7. On each other client, set `hub.env` and run `./client-setup.sh`.
+8. Limit the hub ports on your tailnet. See `docs/tailnet-policy.example.hujson`.
 
 ## How a session uses the hub
 
@@ -131,7 +135,9 @@ The [chrysaki-claude](https://github.com/Kiriketsuki/chrysaki-claude) statusline
 | `status.sh` | client | Shows the state of each seat |
 | `reroute.sh` | client | Restarts the work proxy and router to clear cached routing state |
 | `backup.sh` | client | Writes one encrypted archive of the hub state |
+| `logs.sh` | client | Follows the log of a hub container. Default: the router |
 | `client/claude-hub.zsh` | client | The shell function |
+| `client/kliproxy.zsh` | client | The `kliproxy` command, one entry point for each script |
 | `remote/` | host | Compose file, config template, first-run script, router |
 
 ## Move the hub to a new host
