@@ -184,6 +184,14 @@ setup '.'
 echo 0 > "$T/answer"; STDIN="$T/answer" run logout.sh work
 check "logout: the list shows an expired login" "$(has 'login expired' && has 'rate limited' && echo 0 || echo 1)" "$OUT"
 
+setup '(select(.email | startswith("expired@")) | .status_message = "credential_quota") // .'
+echo 0 > "$T/answer"; STDIN="$T/answer" run logout.sh work
+check "logout: a full quota shows as rate limited, not as an error" \
+  "$(has 'rate limited until 2026-12-11 07:00' && not_has 'error: credential_quota' && echo 0 || echo 1)" "$OUT"
+run doctor.sh
+check "doctor: a full quota is information only" \
+  "$(has 'expired@example.com: rate limited until' && not_has 'FAIL  expired' && echo 0 || echo 1)" "$OUT"
+
 setup '.'
 run logout.sh nopool x --yes
 check "logout: an unknown pool exits 2" "$([ "$CODE" = 2 ] && echo 0 || echo 1)" "$OUT"
