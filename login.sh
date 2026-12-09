@@ -200,7 +200,12 @@ EOF
       c|C) copy_to_clipboard "$url"; printf '\r%sURL copied to the clipboard.%s\n\n' "$G" "$N" ;;
       q|Q) printf '\rCancelled. Nothing was sent.\n'; return 1 ;;
       "") printf '\r' ;;
-      *) printf '%s' "$key"; IFS= read -r rest || true; callback="$key$rest"; break ;;
+      # The first key arrives with echo off, and the rest of a paste arrives before echo
+      # is on again. The terminal thus shows only the first character. The script
+      # replaces the line with the whole text after the read.
+      *) IFS= read -r rest || true; callback="$key$rest"
+         printf '\r\033[K> %s\n' "$(printf '%s' "$callback" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-120)"
+         break ;;
     esac
   done
 
