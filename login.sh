@@ -154,7 +154,7 @@ choose_pool() {
 
 # Runs one login in the current pool. Returns 0 when an account is added or signed in again.
 login_once() {
-  local url="" before after added renewed before_stamps callback="" key rest path status
+  local url="" before after added renewed before_stamps callback="" raw key rest path status
 
   printf '\n%sPool: %s%s\n' "$B" "$pool" "$N"
   printf '%sStarting the login process ...%s\n' "$D" "$N"
@@ -204,10 +204,18 @@ EOF
     esac
   done
 
-  case "$callback" in
-    "http://localhost:$login_port/"*|"http://127.0.0.1:$login_port/"*) ;;
-    *) echo "${R}The address must start with http://localhost:$login_port/. Nothing was sent.${N}"; return 1 ;;
-  esac
+  # A terminal can wrap a paste in bracketed-paste markers, and a Windows clipboard can
+  # add a carriage return. The script takes the address out of the text that arrived.
+  raw="$callback"
+  callback="${raw//$'\e[200~'/}"
+  callback="${callback//$'\e[201~'/}"
+  callback="$(printf '%s' "$callback" | LC_ALL=C tr -d '\000-\037\177' \
+    | grep -Eo "http://(localhost|127\.0\.0\.1):$login_port/[^[:space:]]+" | head -1 || true)"
+  if [ -z "$callback" ]; then
+    echo "${R}The text holds no address that starts with http://localhost:$login_port/. Nothing was sent.${N}"
+    printf '%sThe first characters arrived as: %s%s\n' "$D" "$(printf '%s' "$raw" | head -c 24 | od -An -c | tr -s ' ')" "$N"
+    return 1
+  fi
   path="${callback#http://*:"$login_port"}"
 
   # The stamps come right before the callback, so a token renewal of the proxy in the
