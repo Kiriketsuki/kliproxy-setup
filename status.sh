@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shows the router view of each pool: priority, state, weekly use and 5-hour use.
+# Shows the router view of each pool: priority, state, weekly use, 5-hour use and the
+# age of the quota data. It prints a fix line for each seat whose login expired.
 # It reads the status endpoint of the hub with the access key of the pool.
 set -euo pipefail
 
@@ -17,9 +18,16 @@ for entry in $HUB_POOLS; do
   printf '%s' "$body" | jq -r '
     def pct: if . == null then "-" else "\(. * 100 | round)%" end;
     def hrs: if . == null then "-" else "\(.)h" end;
-    "\(.pool)  next seat: \(.next_seat // "-")  (updated \(.updated))",
-    (["  seat", "priority", "state", "week used", "week reset", "5h used", "5h reset"] | @tsv),
+    def age($now): if . == null then "-"
+      else (($now - .) / 3600 | floor) as $h
+        | if $h < 1 then "now" elif $h < 48 then "\($h)h ago" else "\($h / 24 | floor)d ago" end end;
+    .updated_epoch as $now
+    | "\(.pool)  next seat: \(.next_seat // "-")  (updated \(.updated))",
+    (["  seat", "priority", "state", "week used", "week reset", "5h used", "5h reset", "data"] | @tsv),
     (.seats[] | ["  " + .seat, .priority, .state + (if (.weight // 1) != 1 then " x\(.weight)" else "" end), (.week_used | pct), (.week_hours_left | hrs),
-      (.five_hour_used | pct), (.five_hour_hours_left | hrs)] | @tsv)' | column -t -s $'\t'
+      (.five_hour_used | pct), (.five_hour_hours_left | hrs), (.quota_observed_epoch | age($now))] | @tsv)' | column -t -s $'\t'
+  # The fix lines come after the table, so the table stays aligned.
+  printf '%s' "$body" | jq -r --arg pool "$pool" \
+    '(.login_expired // [])[] | "  \(.): login expired. Run: kliproxy login \($pool)"'
   echo
 done

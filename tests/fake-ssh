@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# A stand-in for ssh. It skips the options and the host, then runs the command here.
+# A call with no command, such as a control-socket start or stop, does nothing.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|-O|-S|-p|-i) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift  # The host.
+[ $# -gt 0 ] || exit 0
+exec bash -c "$*"

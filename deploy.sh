@@ -13,7 +13,7 @@ for entry in $HUB_POOLS; do pools+=("${entry%%:*}"); done
 
 echo "deploy: copy files to $HUB_SSH:$HUB_DIR"
 # DSM refuses rsync over SSH for a normal user, so tar carries the files.
-tar -C "$HERE/remote" --exclude=__pycache__ -cf - . | ssh "$HUB_SSH" "sudo -n mkdir -p '$HUB_DIR' \
+tar -C "$HERE/remote" --exclude=__pycache__ --exclude=fixtures -cf - . | ssh "$HUB_SSH" "sudo -n mkdir -p '$HUB_DIR' \
   && sudo -n tar -C '$HUB_DIR' --no-same-owner -xf - \
   && sudo -n sh '$HUB_DIR/init-remote.sh' ${pools[*]}"
 

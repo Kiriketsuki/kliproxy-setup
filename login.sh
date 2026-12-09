@@ -105,6 +105,21 @@ accounts() {
     | sed -nE 's/^([a-z]+)-([0-9a-f]{6,}-)?(.+)\.json$/\3 (\1)/p' | sort
 }
 
+# Prints "file hash" for each login file of a pool. The hash covers the refresh token
+# only. A new login gets a new refresh token. A priority write of the router rewrites the
+# file but keeps the token, so it does not count. The token never leaves the host.
+stamps() {
+  # The script goes through stdin, so no shell on the way reads its quotes.
+  hssh "$HUB_SSH" "S=''; ls '$HUB_DIR/$1/auth' >/dev/null 2>&1 || S='sudo -n'; \$S sh -s '$HUB_DIR/$1/auth'" <<'REMOTE' | sort
+cd "$1" || exit 1
+for f in *.json; do
+  [ -f "$f" ] || continue
+  hash="$(sed -nE 's/.*"refresh_token": *"([^"]*)".*/\1/p' "$f" | sha256sum | cut -c1-16)"
+  printf '%s %s\n' "$f" "$hash"
+done
+REMOTE
+}
+
 show_pools() {
   local p
   for p in "${pool_names[@]}"; do
@@ -137,9 +152,9 @@ choose_pool() {
   done
 }
 
-# Runs one login in the current pool. Returns 0 when the pool gets a new account.
+# Runs one login in the current pool. Returns 0 when an account is added or signed in again.
 login_once() {
-  local url="" before after added callback="" key rest path status
+  local url="" before after added renewed before_stamps callback="" key rest path status
 
   printf '\n%sPool: %s%s\n' "$B" "$pool" "$N"
   printf '%sStarting the login process ...%s\n' "$D" "$N"
@@ -195,6 +210,10 @@ EOF
   esac
   path="${callback#http://*:"$login_port"}"
 
+  # The stamps come right before the callback, so a token renewal of the proxy in the
+  # minutes before does not count as a login.
+  before_stamps="$(stamps "$pool")"
+
   # The address goes through stdin, so no shell on the way reads its special characters.
   status="$(printf '%s\n' "http://127.0.0.1:$login_port$path" | hssh "$HUB_SSH" \
     'read -r u && curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$u"' || true)"
@@ -207,8 +226,15 @@ EOF
     printf '%sAdded to %s:%s %s\n' "$G" "$pool" "$N" "$added"
     return 0
   fi
-  printf '%sNo new account. Callback status: %s.%s\n' "$R" "${status:-none}" "$N"
-  echo "The account is possibly in the pool already, or the code stopped working."
+  # A login of an account that is in the pool already gives it a new refresh token.
+  renewed="$(comm -13 <(printf '%s\n' "$before_stamps") <(stamps "$pool") | cut -d' ' -f1 \
+    | sed -nE 's/^([a-z]+)-([0-9a-f]{6,}-)?(.+)\.json$/\3 (\1)/p')"
+  if [ -n "$renewed" ]; then
+    printf '%sSigned in again in %s:%s %s\n' "$G" "$pool" "$N" "$renewed"
+    return 0
+  fi
+  printf '%sNo account changed. Callback status: %s.%s\n' "$R" "${status:-none}" "$N"
+  echo "The code possibly stopped working. Start the login again."
   return 1
 }
 

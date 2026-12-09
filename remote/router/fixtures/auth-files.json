@@ -1,0 +1,154 @@
+{
+  "captured_epoch": 1796781449,
+  "files": [
+    {
+      "name": "claude-0000-rate-limited@example.com.json",
+      "email": "rate-limited@example.com",
+      "type": "claude",
+      "provider": "claude",
+      "status": "error",
+      "status_message": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed your account's rate limit. Please try again later.\"},\"request_id\":\"req_x\"}",
+      "unavailable": true,
+      "disabled": false,
+      "priority": 0,
+      "next_retry_after": "2026-12-11T12:00:04.023930452+08:00",
+      "last_refresh": "2026-12-09T07:48:47.847278317+08:00",
+      "quota": {
+        "observed_at": "2026-12-06T20:58:37.437353265+08:00",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1796563800",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.22",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796961600",
+          "Anthropic-Ratelimit-Unified-7d-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "1.0",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "1.0",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1796961600",
+          "Anthropic-Ratelimit-Unified-Status": "rejected",
+          "Retry-After": "399682"
+        }
+      }
+    },
+    {
+      "name": "claude-0000-expired@example.com.json",
+      "email": "expired@example.com",
+      "type": "claude",
+      "provider": "claude",
+      "status": "error",
+      "status_message": "invalid grant (retrying)",
+      "unavailable": true,
+      "disabled": false,
+      "priority": 0,
+      "next_retry_after": "2026-12-11T07:00:19.048810851+08:00",
+      "last_refresh": "2026-12-08T20:43:49.664292263+08:00",
+      "quota": {
+        "observed_at": "2026-12-07T01:13:08.048810851+08:00",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1796584200",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.02",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796943600",
+          "Anthropic-Ratelimit-Unified-7d-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "1.0",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "1.0",
+          "Anthropic-Ratelimit-Unified-7d_oi-At-Limit": "false",
+          "Anthropic-Ratelimit-Unified-7d_oi-Reset": "1796943600",
+          "Anthropic-Ratelimit-Unified-7d_oi-Status": "allowed_warning",
+          "Anthropic-Ratelimit-Unified-7d_oi-Surpassed-Threshold": "0.75",
+          "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.98",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1796943600",
+          "Anthropic-Ratelimit-Unified-Status": "rejected",
+          "Retry-After": "366412"
+        }
+      }
+    },
+    {
+      "name": "claude-0000-healthy@example.com.json",
+      "email": "healthy@example.com",
+      "type": "claude",
+      "provider": "claude",
+      "status": "active",
+      "status_message": "",
+      "unavailable": false,
+      "disabled": false,
+      "priority": 80,
+      "next_retry_after": null,
+      "last_refresh": "2026-12-09T08:45:08.663581227+08:00",
+      "quota": {
+        "observed_at": "2026-12-09T09:56:56.982940148+08:00",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1796797800",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.4",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1797274800",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed_warning",
+          "Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "0.75",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.84",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1797274800",
+          "Anthropic-Ratelimit-Unified-Status": "allowed_warning"
+        }
+      }
+    },
+    {
+      "name": "claude-0000-idle@example.com.json",
+      "email": "idle@example.com",
+      "type": "claude",
+      "provider": "claude",
+      "status": "active",
+      "status_message": "",
+      "unavailable": false,
+      "disabled": false,
+      "priority": 100,
+      "next_retry_after": null,
+      "last_refresh": "2026-12-08T20:47:02.144896408+08:00",
+      "quota": {
+        "observed_at": "2026-12-03T21:59:17.16086775+08:00",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1796316600",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.63",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796763600",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed_warning",
+          "Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "0.75",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.99",
+          "Anthropic-Ratelimit-Unified-Fallback": "available",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1796763600",
+          "Anthropic-Ratelimit-Unified-Status": "allowed_warning"
+        }
+      }
+    },
+    {
+      "name": "claude-0000-disabled@example.com.json",
+      "email": "disabled@example.com",
+      "type": "claude",
+      "provider": "claude",
+      "status": "disabled",
+      "status_message": "",
+      "unavailable": false,
+      "disabled": true,
+      "priority": 6,
+      "next_retry_after": null,
+      "last_refresh": "2026-12-09T09:26:02.653458079+08:00",
+      "quota": {
+        "observed_at": null,
+        "signals": {}
+      }
+    }
+  ]
+}

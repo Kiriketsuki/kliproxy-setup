@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# A stand-in for docker on the hub host. FAKE_DOCKER_PS and FAKE_DOCKER_LOGS name files
+# that hold the output of "docker ps" and "docker logs".
+case "$1" in
+  ps) if [ "${2:-}" = "--format" ]; then cat "$FAKE_DOCKER_PS"; fi ;;
+  logs) cat "$FAKE_DOCKER_LOGS" ;;
+  *) exit 1 ;;
+esac

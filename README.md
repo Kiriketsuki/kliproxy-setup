@@ -171,6 +171,54 @@ after its included quota ends. The router reads the `Overage-Status` signal of e
 window is at 97 percent, the router disables that seat until the reset of that window. It
 never enables a seat that a person disabled. `ROUTER_SPEND_GUARD=0` turns the guard off.
 
+## Expired logins
+
+The proxy renews the token of each account. When the upstream refuses the refresh token,
+the proxy reports `invalid grant`, and only a new login fixes the seat. The router then
+gives the seat the state `login_expired` and the lowest priority. The status hides the
+old quota of that seat. A window that reset since then reads as 0 percent.
+`./status.sh` prints a fix line under the table for each such seat. The router log gets
+one line when a seat enters or leaves the state.
+
+`./login.sh` also works for an account that is in the pool already. It reports
+`Signed in again` when the login file of that account changes.
+
+## Doctor
+
+`./doctor.sh` checks the hub from end to end and prints one line per check: `OK`,
+`WARN` or `FAIL`, with the fix. It exits 1 when a check fails, so a cron job can run it.
+
+| Check | Result |
+|---|---|
+| Key and URL files of each pool | FAIL when one is missing |
+| SSH, the containers and docker access | FAIL when one does not work |
+| The router on the hub against `remote/router/router.py` | WARN on a difference, which means drift |
+| `/v1/models` of each pool through the tailnet | FAIL when the proxy gives no answer or no model |
+| Age of the router status, and the next seat | FAIL after 180 s, or when no seat can take a session |
+| Each seat, from the management API | FAIL on an expired login. A rate limit, standby or a manual off is information only |
+| Failed router cycles in the last hour | WARN |
+| Age of the newest backup in `HUB_BACKUP_DIR` | WARN after 7 days |
+
+The doctor does not warn on old quota data. On 2026-12-09 an age limit of 24 hours
+flagged four work seats. Three of them were healthy. Two were only full for the week,
+and one had no traffic after a new login. The error text of the proxy named the one
+expired seat exactly.
+
+## Remove an account
+
+`./logout.sh` lists the accounts of a pool with their state, then removes the account
+you select. It asks you to type `yes` first. You can also name the pool and a part of
+the email: `./logout.sh work swdev06`. A state of `login expired` means that the
+refresh token of the account ended. Sign that account in again with `./login.sh`, or
+remove it.
+
+`--disable` turns a seat off and keeps its login. The router never turns that seat on
+again. `--enable` turns it on again.
+
+The script removes the login from the hub only. The token stays valid at Anthropic until
+the account signs out of its sessions on claude.ai. The archives of `backup.sh` also hold
+a copy of each login.
+
 ## Status endpoint
 
 ```
@@ -179,8 +227,10 @@ curl -s -H "X-Api-Key: $(cat ~/.config/cliproxy/work.key)" "$(cat ~/.config/clip
 
 The answer lists each seat with `priority`, `state`, `week_used`, `week_hours_left`,
 `week_reset_epoch`, `five_hour_used`, `five_hour_hours_left`, `five_hour_reset_epoch`,
-`unavailable`, `type` and `weight`. It also gives `next_seat`, `extra_usage_open`, `spend_guard_blocked` and `standby`.
-`./status.sh` prints the same data as a table.
+`quota_observed_epoch`, `health`, `unavailable`, `type` and `weight`. It also gives
+`next_seat`, `extra_usage_open`, `spend_guard_blocked`, `standby` and `login_expired`.
+`./status.sh` prints the same data as a table. Its `data` column gives the age of the
+quota data of each seat.
 
 The pool configs set `passthrough-headers: true`. Claude Code then gets the rate-limit
 numbers of the seat that served a request. A statusline can compare the reset times in
@@ -195,14 +245,20 @@ The [chrysaki-claude](https://github.com/Kiriketsuki/chrysaki-claude) statusline
 | `deploy.sh` | client | Copies `remote/` to the host, starts the containers, opens the ports |
 | `client-setup.sh` | client | Fetches the keys and writes the URLs |
 | `login.sh` | client | Signs accounts in. Takes `--provider`, `--host` and `--dir`. |
+| `logout.sh` | client | Removes an account from a pool, or turns its seat off or on |
 | `verify.sh` | client | Checks each pool through the tailnet |
 | `status.sh` | client | Shows the state of each seat |
+| `doctor.sh` | client | Checks the hub, each pool and each seat. Exits 1 on a failure |
 | `reroute.sh` | client | Restarts the proxy of a pool and the router to clear cached routing state |
 | `backup.sh` | client | Writes one encrypted archive of the hub state |
 | `logs.sh` | client | Follows the log of a hub container. Default: the router |
 | `client/claude-hub.zsh` | client | The shell function for Claude Code |
 | `client/kliproxy.zsh` | client | The `kliproxy` command, one entry point for each script |
 | `remote/` | host | Compose file, config template, first-run script, router |
+| `tests/run.sh` | client | Tests `doctor.sh` and `logout.sh` against a mock hub |
+
+Run the tests with `python3 -m unittest test_router.py` in `remote/router`, and with
+`tests/run.sh`. Neither test calls the real hub.
 
 ## Move the hub to a new host
 
