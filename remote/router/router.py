@@ -19,6 +19,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -58,6 +59,9 @@ PRIORITY_FIVE_HOUR_FULL = 5
 # The lowest priority of a seat with quota. Each full seat is below it.
 PRIORITY_FLOOR = PRIORITY_FIVE_HOUR_FULL + 1
 PRIORITY_WEEK_FULL = 0
+# The proxy reports a refresh token that the upstream refused with this text. Only a new
+# login fixes such a seat, so a wait or a restart does not help.
+LOGIN_EXPIRED = re.compile(r"invalid.grant", re.IGNORECASE)
 # The proxy stores the header names of the upstream. The router compares them in lower case.
 SIGNAL_PREFIX = "anthropic-ratelimit-unified-"
 # A Codex window longer than this is the weekly window. A shorter one is the 5-hour window.
@@ -108,6 +112,8 @@ _latest: dict[str, dict] = {}
 _recalled: set[tuple[str, str]] = set()
 # The weight entries that name no seat, and that the log already has.
 _reported: set[tuple[str, str]] = set()
+# The last health of each seat, so that the log gets one line for each change.
+_health: dict[tuple[str, str], str] = {}
 
 
 @dataclass(frozen=True)
@@ -130,6 +136,10 @@ class Seat:
     kind: str = ""
     # Multiplies the priority of the seat while it has quota.
     weight: float = 1.0
+    # "ok", or "login_expired" when the upstream refused the refresh token.
+    health: str = "ok"
+    # The time of the newest quota signal from the proxy.
+    quota_observed_epoch: int | None = None
 
 
 def log(message: str) -> None:
@@ -228,6 +238,13 @@ def codex_quota(signals: dict, now: float, observed: float | None) -> dict:
 QUOTA_READERS = {"claude": claude_quota, "codex": codex_quota}
 
 
+def health_of(entry: dict) -> str:
+    """Returns "login_expired" when the proxy reports a refused refresh token."""
+    if LOGIN_EXPIRED.search(str(entry.get("status_message") or "")):
+        return "login_expired"
+    return "ok"
+
+
 def read_seat(entry: dict, now: float) -> Seat:
     quota = entry.get("quota") or {}
     kind = str(entry.get("type") or entry.get("provider") or "").lower()
@@ -237,7 +254,12 @@ def read_seat(entry: dict, now: float) -> Seat:
     # The proxy marks a seat unavailable for a cooldown and gives the retry time. A retry
     # time in the past means that the cooldown ended, so the flag no longer counts.
     retry_at = parse_time(entry.get("next_retry_after"))
-    blocked = bool(entry.get("unavailable")) and (retry_at is None or retry_at > now)
+    health = health_of(entry)
+    # An expired login stays blocked after its retry time, because a retry fails again.
+    blocked = health == "login_expired" or (
+        bool(entry.get("unavailable")) and (retry_at is None or retry_at > now)
+    )
+    observed = parse_time(quota.get("observed_at"))
     # A client matches the reset times with its own rate-limit data to find its seat.
     return Seat(
         name=entry["name"],
@@ -252,6 +274,8 @@ def read_seat(entry: dict, now: float) -> Seat:
         five_hour_reset_epoch=fields.get("five_hour_reset_epoch"),
         overage_open=bool(fields.get("overage_open", False)),
         kind=kind,
+        health=health,
+        quota_observed_epoch=int(observed) if observed is not None else None,
     )
 
 
@@ -310,6 +334,8 @@ def with_weight(seat: Seat, pool: str) -> Seat:
 
 
 def state_of(seat: Seat) -> str:
+    if seat.health == "login_expired":
+        return "login_expired"
     if seat.week_used is not None and seat.week_used >= SEVEN_DAY_LIMIT:
         return "week_full"
     five_hour_used = seat.five_hour_used or 0.0
@@ -363,7 +389,7 @@ def plan(seats: list[Seat]) -> dict[str, int]:
     groups: dict[tuple[str, float, str], list[Seat]] = {}
     for seat in seats:
         state = state_of(seat)
-        if state == "week_full":
+        if state in ("week_full", "login_expired"):
             priorities[seat.name] = PRIORITY_WEEK_FULL
         elif state == "five_hour_full":
             priorities[seat.name] = PRIORITY_FIVE_HOUR_FULL
@@ -524,20 +550,46 @@ def rounded(value: float | None) -> float | None:
 
 
 def describe(seat: Seat, priority: int, state: str | None = None) -> dict:
+    # The quota of a seat with an expired login is old. A window that reset since then
+    # reads as 0 percent, which looks like an unused seat. The status hides it.
+    quota = seat if seat.health == "ok" else replace(
+        seat,
+        week_used=None,
+        week_hours_left=None,
+        five_hour_used=None,
+        five_hour_hours_left=None,
+        week_reset_epoch=None,
+        five_hour_reset_epoch=None,
+    )
     return {
         "seat": seat.label,
         "priority": priority,
         "state": state or state_of(seat),
-        "week_used": seat.week_used,
-        "week_hours_left": rounded(seat.week_hours_left),
-        "five_hour_used": seat.five_hour_used,
-        "five_hour_hours_left": rounded(seat.five_hour_hours_left),
-        "week_reset_epoch": seat.week_reset_epoch,
-        "five_hour_reset_epoch": seat.five_hour_reset_epoch,
+        "health": seat.health,
+        "week_used": quota.week_used,
+        "week_hours_left": rounded(quota.week_hours_left),
+        "five_hour_used": quota.five_hour_used,
+        "five_hour_hours_left": rounded(quota.five_hour_hours_left),
+        "week_reset_epoch": quota.week_reset_epoch,
+        "five_hour_reset_epoch": quota.five_hour_reset_epoch,
+        "quota_observed_epoch": seat.quota_observed_epoch,
         "unavailable": seat.unavailable,
         "type": seat.kind,
         "weight": seat.weight,
     }
+
+
+def log_health_changes(pool: str, seats: dict[str, Seat]) -> None:
+    """Logs one line when a seat enters or leaves the login_expired health."""
+    for name, seat in seats.items():
+        before = _health.get((pool, name), "ok")
+        _health[(pool, name)] = seat.health
+        if seat.health == before:
+            continue
+        if seat.health == "login_expired":
+            log(f"{pool}: {seat.label} login expired. The upstream refused its refresh token. Sign it in again.")
+        else:
+            log(f"{pool}: {seat.label} login works again.")
 
 
 def route_pool(pool: str, base_url: str) -> None:
@@ -550,6 +602,7 @@ def route_pool(pool: str, base_url: str) -> None:
         if not SEAT_TYPES or str(entry.get("type") or "").lower() in SEAT_TYPES
     ]
     views = {name: with_weight(seat, pool) for name, seat in view_seats(pool, entries, now).items()}
+    log_health_changes(pool, views)
     guarded = apply_guard(pool, base_url, key, entries, now, views)
     waiting, released = apply_standby(pool, base_url, key, entries, views, guarded)
     seats = [
@@ -586,6 +639,7 @@ def route_pool(pool: str, base_url: str) -> None:
         "extra_usage_open": sorted(seat.label for seat in seats if seat.overage_open),
         "spend_guard_blocked": sorted(name for name in guarded),
         "standby": sorted(views[name].label for name in waiting),
+        "login_expired": sorted(seat.label for seat in views.values() if seat.health == "login_expired"),
         "seats": rows,
     }
     _latest[pool] = state

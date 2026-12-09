@@ -1,10 +1,29 @@
 """Tests for the priority plan of the reset-aware router."""
 
+import json
 import unittest
 
 from dataclasses import replace
+from pathlib import Path
 
-from router import Seat, guard_until, parse_weights, plan, read_seat, recall, snapshot, standby_names, state_of, window
+from router import (
+    Seat,
+    describe,
+    guard_until,
+    health_of,
+    parse_weights,
+    plan,
+    read_seat,
+    recall,
+    snapshot,
+    standby_names,
+    state_of,
+    window,
+)
+
+# A listing of the proxy management API, captured from a live pool on 2026-12-09. The
+# capture keeps the field shapes and removes the tokens, emails and request ids.
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "auth-files.json").read_text())
 
 
 def seat(name, week_used, week_hours_left, five_hour_used=0.0, unavailable=False):
@@ -269,3 +288,52 @@ class GuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginHealthTest(unittest.TestCase):
+    def setUp(self):
+        now = FIXTURE["captured_epoch"]
+        self.seats = {
+            entry["email"].split("@")[0]: read_seat(entry, now) for entry in FIXTURE["files"]
+        }
+
+    def test_refused_refresh_token_is_login_expired(self):
+        self.assertEqual(self.seats["expired"].health, "login_expired")
+        self.assertEqual(state_of(self.seats["expired"]), "login_expired")
+
+    def test_other_captured_seats_are_healthy(self):
+        for label in ("healthy", "rate-limited", "idle", "disabled"):
+            self.assertEqual(self.seats[label].health, "ok", label)
+
+    def test_rate_limited_seat_keeps_its_quota_state(self):
+        self.assertEqual(state_of(self.seats["rate-limited"]), "week_full")
+
+    def test_idle_seat_with_old_quota_is_open(self):
+        self.assertEqual(state_of(self.seats["idle"]), "open")
+
+    def test_expired_seat_goes_below_each_seat_with_quota(self):
+        result = plan([self.seats["expired"], self.seats["healthy"], self.seats["idle"]])
+        self.assertLess(result["claude-0000-expired@example.com.json"], result["claude-0000-healthy@example.com.json"])
+        self.assertLess(result["claude-0000-expired@example.com.json"], result["claude-0000-idle@example.com.json"])
+
+    def test_expired_seat_stays_blocked_after_its_retry_time(self):
+        entry = next(e for e in FIXTURE["files"] if e["email"].startswith("expired@"))
+        later = read_seat(dict(entry, next_retry_after="2000-01-01T00:00:00Z"), FIXTURE["captured_epoch"])
+        self.assertTrue(later.unavailable)
+
+    def test_status_hides_the_old_quota_of_an_expired_seat(self):
+        row = describe(self.seats["expired"], 0)
+        self.assertEqual(row["state"], "login_expired")
+        for field in ("week_used", "five_hour_used", "week_reset_epoch", "five_hour_reset_epoch"):
+            self.assertIsNone(row[field], field)
+        self.assertIsNotNone(row["quota_observed_epoch"])
+
+    def test_status_keeps_the_quota_of_a_healthy_seat(self):
+        row = describe(self.seats["healthy"], 100)
+        self.assertEqual(row["health"], "ok")
+        self.assertIsNotNone(row["week_used"])
+
+    def test_health_text_matches_in_any_case(self):
+        self.assertEqual(health_of({"status_message": "Invalid_Grant: Refresh token expired"}), "login_expired")
+        self.assertEqual(health_of({"status_message": ""}), "ok")
+        self.assertEqual(health_of({}), "ok")
