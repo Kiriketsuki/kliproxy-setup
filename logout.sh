@@ -92,7 +92,8 @@ list_accounts() {
        (.status_message // "") as $m
        | (if .disabled then "disabled"
           elif ($m | test("invalid.grant"; "i")) then "login expired"
-          elif ($m | test("rate_limit"; "i")) then "rate limited"
+          elif .unavailable and ($m | test("rate_limit|usage limit|quota"; "i"))
+            then "rate limited until \((.next_retry_after // "-") | sub("\\.[0-9]+"; "") | sub("T"; " ") | .[0:16])"
           elif .unavailable then "error: \($m[0:40])"
           else (.status // "-") end)] | @tsv' | sort -t $'\t' -k2
 }
