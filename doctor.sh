@@ -155,7 +155,8 @@ for i in "${!pools[@]}"; do
       disabled)
         if grep -qxF "standby ${account%%@*}" <<< "$router_off"; then
           info "$account: on standby. The router turns it on when no larger seat is open"
-        elif grep -q "^guard .*${account}" <<< "$router_off"; then
+        # The guard list holds auth file names, and each name holds the full email.
+        elif grep '^guard ' <<< "$router_off" | grep -qF -- "$account"; then
           info "$account: blocked by the spend guard until its window resets"
         else
           info "$account: turned off by hand. kliproxy logout $pool ${account%%@*} --enable turns it on"

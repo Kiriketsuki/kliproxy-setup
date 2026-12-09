@@ -98,6 +98,11 @@ run doctor.sh
 check "doctor: router standby is not called a manual off" \
   "$(has 'disabled@example.com: on standby' && not_has 'turned off by hand' && echo 0 || echo 1)" "$OUT"
 
+setup '.' '.spend_guard_blocked = ["claude-0000-disabled@example.com.json"]'
+run doctor.sh
+check "doctor: spend guard block is not called a manual off" \
+  "$(has 'disabled@example.com: blocked by the spend guard' && not_has 'turned off by hand' && echo 0 || echo 1)" "$OUT"
+
 setup 'select(.email | startswith("healthy@"))'
 echo "http://127.0.0.1:1" > "$T/client/work.url"
 run doctor.sh

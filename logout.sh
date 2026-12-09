@@ -153,7 +153,9 @@ case "$action" in
       [ "$answer" = "yes" ] || { echo "Nothing removed."; exit 0; }
     fi
     checked "$(mgmt DELETE "/auth-files?name=$(jq -rn --arg n "$file" '$n | @uri')" </dev/null)" "Removing $email"
-    if list_accounts | cut -f1 | grep -qxF "$file"; then
+    # The listing goes to a variable first, so a failed call stops the script.
+    after="$(list_accounts)"
+    if cut -f1 <<< "$after" | grep -qxF "$file"; then
       echo "${R}The API answered, but $email is still in pool $pool.${N}" >&2
       exit 1
     fi
