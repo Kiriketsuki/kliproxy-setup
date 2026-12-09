@@ -105,12 +105,19 @@ accounts() {
     | sed -nE 's/^([a-z]+)-([0-9a-f]{6,}-)?(.+)\.json$/\3 (\1)/p' | sort
 }
 
-# Prints "file mtime" for each login file of a pool. A second login of an account
-# rewrites its file, so the mtime shows it.
+# Prints "file hash" for each login file of a pool. The hash covers the refresh token
+# only. A new login gets a new refresh token. A priority write of the router rewrites the
+# file but keeps the token, so it does not count. The token never leaves the host.
 stamps() {
-  hssh -n "$HUB_SSH" "cd '$HUB_DIR/$1/auth' 2>/dev/null && ls -l --time-style=+%s -- *.json 2>/dev/null \
-    || sudo -n sh -c \"cd '$HUB_DIR/$1/auth' && ls -l --time-style=+%s -- *.json\"" \
-    | awk '{print $7, $6}' | sort
+  # The script goes through stdin, so no shell on the way reads its quotes.
+  hssh "$HUB_SSH" "S=''; ls '$HUB_DIR/$1/auth' >/dev/null 2>&1 || S='sudo -n'; \$S sh -s '$HUB_DIR/$1/auth'" <<'REMOTE' | sort
+cd "$1" || exit 1
+for f in *.json; do
+  [ -f "$f" ] || continue
+  hash="$(sed -nE 's/.*"refresh_token": *"([^"]*)".*/\1/p' "$f" | sha256sum | cut -c1-16)"
+  printf '%s %s\n' "$f" "$hash"
+done
+REMOTE
 }
 
 show_pools() {
@@ -219,7 +226,7 @@ EOF
     printf '%sAdded to %s:%s %s\n' "$G" "$pool" "$N" "$added"
     return 0
   fi
-  # A login of an account that is in the pool already rewrites its file.
+  # A login of an account that is in the pool already gives it a new refresh token.
   renewed="$(comm -13 <(printf '%s\n' "$before_stamps") <(stamps "$pool") | cut -d' ' -f1 \
     | sed -nE 's/^([a-z]+)-([0-9a-f]{6,}-)?(.+)\.json$/\3 (\1)/p')"
   if [ -n "$renewed" ]; then
