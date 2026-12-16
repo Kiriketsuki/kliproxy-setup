@@ -183,6 +183,24 @@ one line when a seat enters or leaves the state.
 `./login.sh` also works for an account that is in the pool already. It reports
 `Signed in again` when the login file of that account changes.
 
+## Proxy memory
+
+Each proxy container has a memory limit and no swap, from `HUB_PROXY_MEM_LIMIT` in
+`hub.env`. The default is `1536m`. At the limit, the kernel stops the proxy and Docker
+starts it again. That drops the requests that are open at that moment. The Go runtime
+frees memory more often before the proxy reaches the limit, because `GOMEMLIMIT` is set.
+It comes from `HUB_PROXY_GOMEMLIMIT` (default `1200MiB`).
+
+The limit exists because of an incident on 2026-12-17. After 23 days, the work proxy held
+1.3 GiB in memory and 0.8 GiB in swap on a host with 7.7 GiB. The host waited for memory
+about 65% of the time. Each management call took 15 to 49 s, so the router cycles timed out.
+Six minutes after a restart, the same proxy held 914 MB under normal load. Set the limit
+above the size that your busiest pool needs.
+
+`./deploy.sh` always recreates the router. It recreates a proxy only when the proxy
+settings change, such as the image or the memory limit. To restart a proxy, run
+`./reroute.sh <pool>`.
+
 ## Doctor
 
 `./doctor.sh` checks the hub from end to end and prints one line per check: `OK`,
@@ -193,9 +211,13 @@ one line when a seat enters or leaves the state.
 | Key and URL files of each pool | FAIL when one is missing |
 | SSH, the containers and docker access | FAIL when one does not work |
 | The router on the hub against `remote/router/router.py` | WARN on a difference, which means drift |
+| Memory pressure on the host | WARN at 10% of the last minute, FAIL at 40% |
+| Free memory and swap use on the host | WARN below 10% free, or at 50% swap |
+| Memory of each proxy against its limit | WARN at 85%, or when the proxy has no limit |
 | `/v1/models` of each pool through the tailnet | FAIL when the proxy gives no answer or no model |
 | Age of the router status, and the next seat | FAIL after 180 s, or when no seat can take a session |
 | Each seat, from the management API | FAIL on an expired login. A rate limit, standby or a manual off is information only |
+| Speed of the management API | WARN after 8 s, FAIL when it gives no answer in 15 s |
 | Failed router cycles in the last hour | WARN |
 | Age of the newest backup in `HUB_BACKUP_DIR` | WARN after 7 days |
 

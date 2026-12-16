@@ -4,6 +4,8 @@ Usage: python3 mock_hub.py <port> <pool> <state.json>
 
 The state file holds {"files": [...], "status": {...}, "models": n}. The server reads it
 for each request and writes it back after a change, so a test can read the result.
+An optional "management_delay" in seconds makes each management call that much slower,
+like a proxy that is in swap.
 The management API checks the key in keys/<pool>.mgmt next to the state file, or in
 keys/<pool>.mgmt.server when that file exists.
 """
@@ -64,6 +66,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, status)
         if not url.path.startswith("/v0/management/"):
             return self.reply(404, {"error": "not found"})
+        time.sleep(state.get("management_delay", 0))
         if not self.management_key_ok():
             return self.reply(401, {"error": "bad management key"})
         path = url.path.removeprefix("/v0/management")

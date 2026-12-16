@@ -4,13 +4,18 @@
 #
 # Usage: doctor.sh
 #
-# Checks: the client files, SSH, the containers, each pool through the tailnet, the
-# router status, the router code on the hub, the state of each seat, router errors in
-# the last hour, and the age of the newest backup. It never prints a key.
+# Checks: the client files, SSH, the containers, the router code on the hub, the memory
+# of the host and of each proxy, each pool through the tailnet, the router status, the
+# state of each seat and the speed of the management API, router errors in the last
+# hour, and the age of the newest backup. It never prints a key.
 #
 # Settings from the environment:
 #   KLIPROXY_SSH        SSH command. Default: ssh. The tests set a stand-in here.
 #   DOCTOR_BACKUP_DAYS  Age of the newest backup that gives a warning. Default: 7.
+#   DOCTOR_API_TIMEOUT  Seconds to wait for the management API. Default: 15.
+#   DOCTOR_API_SLOW     Seconds of a management API answer that give a warning. Default: 8.
+#   DOCTOR_PROC         Directory of the proc files on the host. Default: /proc. The
+#                       tests set a stand-in here.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +27,17 @@ BACKUP_DIR="${HUB_BACKUP_DIR:-$HOME/.local/share/kliproxy-backups}"
 BACKUP_DAYS="${DOCTOR_BACKUP_DAYS:-7}"
 # The router writes its status each 60 s. Three missed cycles mean that it stopped.
 STATUS_MAX_AGE=180
+API_TIMEOUT="${DOCTOR_API_TIMEOUT:-15}"
+API_SLOW="${DOCTOR_API_SLOW:-8}"
+PROC="${DOCTOR_PROC:-/proc}"
+# Memory limits. On 2026-12-17 the work proxy held 2 GiB with 0.8 GiB of it in swap.
+# Memory pressure was 60 to 70 percent, available memory was 9 percent, and swap was
+# 64 percent full. Each management call took 15 to 49 s.
+PRESSURE_WARN=10    # Percent of the last minute that all tasks waited for memory.
+PRESSURE_FAIL=40
+MEM_FREE_WARN=10    # Percent of the host memory that is available.
+SWAP_WARN=50        # Percent of the swap that is in use.
+PROXY_MEM_WARN=85   # Percent of its memory limit that a proxy uses.
 read -r -a SSH_CMD <<< "${KLIPROXY_SSH:-ssh}"
 
 if [ -t 1 ]; then G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; D=$'\033[2m'; B=$'\033[1m'; N=$'\033[0m'
@@ -96,6 +112,80 @@ if [ "$hub_ok" = 1 ]; then
   fi
 fi
 
+# The memory of the host and of each proxy. A host in swap makes each proxy call slow.
+if [ "$hub_ok" = 1 ]; then
+  section "Hub memory"
+  meminfo="$(remote "cat '$PROC/meminfo'; cat '$PROC/pressure/memory' 2>/dev/null" 2>/dev/null)"
+  # Values in MiB. The pressure is the "full" average of the last 60 s, or - when the
+  # kernel does not give it.
+  read -r mem_total mem_free swap_total swap_free pressure <<< "$(awk '
+      /^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} /^SwapTotal:/ {st = $2} /^SwapFree:/ {sf = $2}
+      /^full / {for (i = 2; i <= NF; i++) if ($i ~ /^avg60=/) {sub(/avg60=/, "", $i); p = $i}}
+      END {printf "%d %d %d %d %s\n", t / 1024, a / 1024, st / 1024, sf / 1024, (p == "" ? "-" : p)}' \
+    <<< "$meminfo")"
+  if [ "$mem_total" -le 0 ]; then
+    warn "the memory of the host is unknown" "check that $PROC/meminfo exists on the host"
+  else
+    free_pct=$(( mem_free * 100 / mem_total ))
+    swap_pct=0
+    [ "$swap_total" -gt 0 ] && swap_pct=$(( (swap_total - swap_free) * 100 / swap_total ))
+    big_fix="look at the proxy sizes below. kliproxy reroute <pool> restarts the largest one"
+    if [ "$pressure" = "-" ]; then
+      info "the kernel gives no memory pressure figure"
+    elif [ "${pressure%%.*}" -ge "$PRESSURE_FAIL" ]; then
+      fail "the hub waits for memory ${pressure}% of the time" "$big_fix"
+    elif [ "${pressure%%.*}" -ge "$PRESSURE_WARN" ]; then
+      warn "the hub waits for memory ${pressure}% of the time" "$big_fix"
+    else
+      ok "the hub waits for memory ${pressure}% of the time"
+    fi
+    if [ "$free_pct" -lt "$MEM_FREE_WARN" ]; then
+      warn "the hub has $mem_free of $mem_total MiB of memory free (${free_pct}%)" "$big_fix"
+    else
+      ok "the hub has $mem_free of $mem_total MiB of memory free"
+    fi
+    if [ "$swap_pct" -ge "$SWAP_WARN" ]; then
+      warn "the hub uses ${swap_pct}% of its swap" "$big_fix"
+    else
+      ok "the hub uses ${swap_pct}% of its swap"
+    fi
+  fi
+
+  if [ -n "$docker_cmd" ]; then
+    names="${pools[*]/#/claude-hub-}"
+    stats="$(remote "$docker_cmd stats --no-stream --format '{{.Name}} {{.MemUsage}}' $names" 2>/dev/null)"
+    restarts="$(remote "$docker_cmd inspect -f '{{.Name}} {{.RestartCount}}' $names" 2>/dev/null)"
+    for pool in "${pools[@]}"; do
+      name="claude-hub-$pool"
+      # A line looks like "claude-hub-work 1.036GiB / 1.5GiB". Values in MiB.
+      read -r used limit <<< "$(awk -v n="$name" '
+          function mib(v,  x) {
+            x = v + 0
+            if (v ~ /GiB$/) return x * 1024
+            if (v ~ /MiB$/) return x
+            if (v ~ /KiB$/) return x / 1024
+            return x / 1048576
+          }
+          $1 == n {printf "%d %d\n", mib($2), mib($4)}' <<< "$stats")"
+      if [ -z "${limit:-}" ] || [ "$limit" -le 0 ]; then
+        warn "$name: memory use is unknown" "kliproxy logs $pool"
+      elif [ "$mem_total" -gt 0 ] && [ $(( limit * 100 )) -ge $(( mem_total * 95 )) ]; then
+        warn "$name has no memory limit and uses $used MiB" \
+          "kliproxy deploy sets the limit from HUB_PROXY_MEM_LIMIT in hub.env. That restarts each proxy once"
+      elif [ $(( used * 100 )) -ge $(( limit * PROXY_MEM_WARN )) ]; then
+        warn "$name uses $used of $limit MiB. At the limit it restarts and drops its open requests" \
+          "kliproxy reroute $pool at a quiet time. If this repeats, raise HUB_PROXY_MEM_LIMIT in hub.env, then kliproxy deploy"
+      else
+        ok "$name uses $used of $limit MiB"
+      fi
+      count="$(awk -v n="/$name" '$1 == n {print $2}' <<< "$restarts")"
+      if [ "${count:-0}" -gt 0 ]; then
+        info "$name: Docker restarted it $count times. A stop at the memory limit counts here"
+      fi
+    done
+  fi
+fi
+
 for i in "${!pools[@]}"; do
   pool="${pools[$i]}" port="${ports[$i]}" status=""
   section "Pool $pool"
@@ -107,7 +197,8 @@ for i in "${!pools[@]}"; do
       if [ "$count" -gt 0 ]; then ok "the proxy answers through the tailnet, $count models"
       else fail "the proxy answers but lists no model" "kliproxy login $pool"; fi
     else
-      fail "the proxy gives no answer through the tailnet" "kliproxy verify, then kliproxy deploy"
+      fail "the proxy gives no answer through the tailnet" \
+        "check the hub memory above. kliproxy reroute $pool restarts a slow proxy. kliproxy deploy sets up the tailnet ports again"
     fi
 
     if status="$(curl -sf -m 8 -H "X-Api-Key: $key" "$(<"$HUB_KEY_DIR/$pool.status-url")")"; then
@@ -126,9 +217,17 @@ for i in "${!pools[@]}"; do
   fi
 
   [ "$hub_ok" = 1 ] || continue
-  # White-box check: the management API knows why each seat is out.
+  # White-box check: the management API knows why each seat is out. A slow answer
+  # usually means that the proxy or the host is in swap.
+  started=$(date +%s)
   reply="$(remote "k=\$(cat '$HUB_DIR/keys/$pool.mgmt' 2>/dev/null || sudo -n cat '$HUB_DIR/keys/$pool.mgmt') \
-    && curl -sf -m 15 -H \"Authorization: Bearer \$k\" 'http://127.0.0.1:$port/v0/management/auth-files'" 2>/dev/null)"
+    && curl -sf -m $API_TIMEOUT -H \"Authorization: Bearer \$k\" 'http://127.0.0.1:$port/v0/management/auth-files'" 2>/dev/null)"
+  rc=$? took=$(( $(date +%s) - started ))
+  if [ "$rc" = 28 ]; then
+    fail "the management API of pool $pool gives no answer in $API_TIMEOUT s" \
+      "check the hub memory above, then kliproxy reroute $pool"
+    continue
+  fi
   if ! rows="$(jq -r '.files[]
       | (.status_message // "") as $m
       | [(.email // .account // .name),
@@ -141,6 +240,10 @@ for i in "${!pools[@]}"; do
          ($m | gsub("[\\n\\t]"; " ") | .[0:80])] | @tsv' <<< "$reply" 2>/dev/null)" || [ -z "$reply" ]; then
     fail "the management API of pool $pool gives no account list" "kliproxy logs $pool"
     continue
+  fi
+  if [ "$took" -ge "$API_SLOW" ]; then
+    warn "the management API of pool $pool took $took s to answer" \
+      "check the hub memory above. kliproxy reroute $pool at a quiet time"
   fi
   # The router turns some seats off by itself: standby and the spend guard.
   router_off="$(jq -r '((.standby // []) | map("standby " + .))[], ((.spend_guard_blocked // []) | map("guard " + .))[]' \

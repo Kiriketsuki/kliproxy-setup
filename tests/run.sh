@@ -43,6 +43,13 @@ EOF
   touch "$T/backups/claude-hub-test.tar.gz.gpg"
   printf 'claude-hub-personal Up 2 hours\nclaude-hub-work Up 2 hours\nclaude-hub-router Up 2 hours\n' > "$T/ps"
   : > "$T/logs"
+  # A healthy host: half the memory free, 10% of the swap in use, low pressure.
+  mkdir -p "$T/proc/pressure"
+  printf 'MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 2000000 kB\nSwapFree: 1800000 kB\n' > "$T/proc/meminfo"
+  printf 'some avg10=1.00 avg60=2.00 avg300=1.00 total=1\nfull avg10=0.50 avg60=1.00 avg300=0.50 total=1\n' \
+    > "$T/proc/pressure/memory"
+  printf 'claude-hub-personal 24MiB / 1.5GiB\nclaude-hub-work 900MiB / 1.5GiB\n' > "$T/stats"
+  printf '/claude-hub-personal 0\n/claude-hub-work 0\n' > "$T/inspect"
   local pool port
   for pool in personal work; do
     port="$P_PERSONAL"; [ "$pool" = work ] && port="$P_WORK"
@@ -67,6 +74,7 @@ EOF
 run() {  # run <script> [args]. Sets OUT and CODE.
   local script="$1"; shift
   OUT="$(KLIPROXY_SSH="$TESTS/fake-ssh" FAKE_DOCKER_PS="$T/ps" FAKE_DOCKER_LOGS="$T/logs" \
+    FAKE_DOCKER_STATS="$T/stats" FAKE_DOCKER_INSPECT="$T/inspect" DOCTOR_PROC="$T/proc" \
     "$T/kit/$script" "$@" 2>&1 < "${STDIN:-/dev/null}")"
   CODE=$?
 }
@@ -150,6 +158,75 @@ echo "mgmt-other" > "$T/hub/keys/work.mgmt.server"
 run doctor.sh
 check "doctor: management API refusal fails" \
   "$(has 'the management API of pool work gives no account list' && echo 0 || echo 1)" "$OUT"
+
+# --- doctor: memory ---
+
+setup 'select(.email | startswith("healthy@"))'
+run doctor.sh
+check "doctor: healthy memory is OK" \
+  "$([ "$CODE" = 0 ] && has 'OK    the hub waits for memory 1.00% of the time' \
+    && has 'OK    the hub has 3906 of 7812 MiB of memory free' && has 'OK    the hub uses 10% of its swap' \
+    && has 'OK    claude-hub-work uses 900 of 1536 MiB' && not_has 'restarted' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+sed -i 's/^full avg10=0.50 avg60=1.00/full avg10=60.00 avg60=65.00/' "$T/proc/pressure/memory"
+run doctor.sh
+check "doctor: high memory pressure fails" \
+  "$([ "$CODE" = 1 ] && has 'FAIL  the hub waits for memory 65.00% of the time' \
+    && has 'kliproxy reroute <pool>' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+sed -i 's/^full avg10=0.50 avg60=1.00/full avg10=20.00 avg60=20.00/' "$T/proc/pressure/memory"
+printf 'MemTotal: 8000000 kB\nMemAvailable: 600000 kB\nSwapTotal: 2000000 kB\nSwapFree: 700000 kB\n' > "$T/proc/meminfo"
+run doctor.sh
+check "doctor: a host in swap warns on pressure, free memory and swap" \
+  "$([ "$CODE" = 0 ] && has 'WARN  the hub waits for memory 20.00% of the time' \
+    && has 'WARN  the hub has 585 of 7812 MiB of memory free (7%)' && has 'WARN  the hub uses 65% of its swap' \
+    && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+rm "$T/proc/pressure/memory"
+run doctor.sh
+check "doctor: no pressure file is information only" \
+  "$([ "$CODE" = 0 ] && has 'the kernel gives no memory pressure figure' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+rm "$T/proc/meminfo"
+run doctor.sh
+check "doctor: unknown host memory warns" "$(has 'WARN  the memory of the host is unknown' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+printf 'claude-hub-personal 24MiB / 1.5GiB\nclaude-hub-work 1.4GiB / 1.5GiB\n' > "$T/stats"
+run doctor.sh
+check "doctor: a proxy near its limit warns with reroute" \
+  "$([ "$CODE" = 0 ] && has 'WARN  claude-hub-work uses 1433 of 1536 MiB' && has 'kliproxy reroute work at a quiet time' \
+    && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+printf 'claude-hub-personal 24MiB / 7.709GiB\nclaude-hub-work 1.036GiB / 7.709GiB\n' > "$T/stats"
+run doctor.sh
+check "doctor: a proxy with no memory limit warns" \
+  "$(has 'WARN  claude-hub-work has no memory limit and uses 1060 MiB' && has 'HUB_PROXY_MEM_LIMIT' \
+    && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+printf '/claude-hub-personal 0\n/claude-hub-work 3\n' > "$T/inspect"
+run doctor.sh
+check "doctor: Docker restarts are information only" \
+  "$([ "$CODE" = 0 ] && has 'claude-hub-work: Docker restarted it 3 times' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+jq '.management_delay = 3' "$T/hub/work.json" > "$T/w.json" && mv "$T/w.json" "$T/hub/work.json"
+DOCTOR_API_TIMEOUT=1 run doctor.sh
+check "doctor: a management API timeout fails with reroute" \
+  "$([ "$CODE" = 1 ] && has 'FAIL  the management API of pool work gives no answer in 1 s' \
+    && has 'kliproxy reroute work' && echo 0 || echo 1)" "$OUT"
+
+setup 'select(.email | startswith("healthy@"))'
+jq '.management_delay = 2' "$T/hub/work.json" > "$T/w.json" && mv "$T/w.json" "$T/hub/work.json"
+DOCTOR_API_SLOW=1 run doctor.sh
+check "doctor: a slow management API warns" \
+  "$([ "$CODE" = 0 ] && has 'WARN  the management API of pool work took' && echo 0 || echo 1)" "$OUT"
 
 # --- logout ---
 
