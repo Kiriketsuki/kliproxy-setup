@@ -5,8 +5,15 @@ name: claude-hub
 x-proxy: &proxy
   image: ${HUB_IMAGE}
   restart: unless-stopped
+  # A proxy that grows past the hub memory pushes the host into swap, and then each call
+  # takes tens of seconds. With this limit and no swap, the kernel stops the proxy at the
+  # limit, and Docker starts it again. deploy.sh passes the values from hub.env.
+  mem_limit: ${HUB_PROXY_MEM_LIMIT:-1536m}
+  memswap_limit: ${HUB_PROXY_MEM_LIMIT:-1536m}
   environment:
     TZ: Asia/Singapore
+    # The proxy is a Go program. Below this heap size, it frees memory more often.
+    GOMEMLIMIT: ${HUB_PROXY_GOMEMLIMIT:-1200MiB}
 
 services:
   personal:
